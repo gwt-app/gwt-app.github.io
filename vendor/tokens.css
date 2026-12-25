@@ -1,0 +1,319 @@
+/* Operator Design System — shared palette and layout for the v4 GUI.
+ * Both palettes follow mock-full-refresh-v4.html: neutral surfaces, blue for
+ * actions, green for running, amber for people. The mock's faintest text and
+ * lines and its translucent fills are darkened or flattened to opaque values,
+ * so text keeps WCAG AA on every surface it sits on.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* The navigation beside every page: icons with a small name, and with room
+     for it one row per screen. */
+  --app-side-width: 72px;
+
+  /* The terminal body stays dark with both application themes. */
+  --color-canvas-dark: #14181f;
+  --color-terminal-text: #b9c4cf;
+  --color-terminal-header: #1b2027;
+  --color-terminal-header-text: #c8d0da;
+  --color-terminal-border: #2a3038;
+
+  /* SPEC #3206 FR-015 — persistent canvas chrome (lower = further back).
+     The rail and the drawers that dock to it stay below every shared
+     interaction layer, and below the transient notice stack, so a toast is
+     never covered by UI that stays on screen. */
+  --z-rail: 30;
+  --z-notification-center: 31;
+
+  /* Issue #3753 — shared interaction layers inside the #app stacking context.
+     A popover that launches a dialog must stay reachable above blocking
+     project overlays, an aria-modal command surface must own popovers, and a
+     shared dialog must own every ordinary interaction layer. */
+  --z-project-overlay: 1200;
+  --z-popover: 1300;
+  --z-overlay: 1800;
+  --z-modal: 2000;
+
+  /* Issue #3753 — body-level safety and recovery surfaces sit above the whole
+     #app interaction stack so a recovery affordance is never covered. Their
+     established ordering is unchanged; only the raw values move here. */
+  --z-system-degradation: 3500;
+  --z-system-connection: 4000;
+  --z-notice-stack: 9999;
+  --z-system-context-menu: 10000;
+  --z-system-popover: 10001;
+  --z-system-window: 10050;
+  --z-system-modal: 10100;
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --app-side-width: 256px;
+  }
+}
+
+:root[data-theme="dark"] {
+  --color-canvas: #0d0e10;
+  --color-surface: #141518;
+  --color-surface-elevated: #1b1c20;
+  --color-overlay: rgba(4, 7, 12, 0.72);
+  --color-scrim: rgba(0, 0, 0, 0.55);
+
+  --color-text: #ededef;
+  --color-text-strong: #fafafa;
+  --color-text-muted: #a0a0a8;
+  --color-text-disabled: #8a8a94;
+
+  --color-display-fg: #ededef;
+
+  --color-status-strip-bg: #0d0e10;
+  --color-status-strip-fg: #ededef;
+  --color-status-strip-divider: #292a2e;
+
+  --color-button-bg: #5e9bff;
+  --color-button-bg-hover: #7fb0ff;
+  --color-button-fg: #0b1220;
+  --color-danger-button-fg: #1f0c0d;
+  --color-danger-button-bg-hover: #ff8a8b;
+  --color-button-border: #3a3b41;
+
+  --color-border: #292a2e;
+  --color-border-strong: #3a3b41;
+  --color-focus-ring: #5e9bff;
+
+  --color-link: #7fb0ff;
+  --color-link-hover: #a5c8ff;
+
+  --color-accent: #5e9bff;
+  --color-success-soft: #17251f;
+  --color-accent-soft: #1d2534;
+  --color-warning: #e8a33d;
+  --color-warning-soft: #29221a;
+  --color-danger-soft: #2a1d20;
+  --color-info: #7fb0ff;
+  --color-info-soft: #1d2534;
+  --color-neutral-soft: #1f2024;
+
+  --color-state-active: #4cc38a;
+  --color-state-idle: #a0a0a8;
+  --color-state-blocked: #f0686a;
+  --color-state-done: #94a3b8;
+  --color-state-needs-input: #e8a33d;
+  --color-state-remote: #a78bfa;
+  --color-state-success: #4cc38a;
+  --color-role-pm: #5e9bff;
+
+  --agent-claude: #fbbf24;
+  --agent-codex: #76cbbc;
+  --agent-hermes: #e879f9;
+  --agent-opencode: #4ade80;
+  --agent-copilot: #60a5fa;
+  --agent-custom: #a1a8b3;
+
+  /* Shadow */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.22);
+  --shadow-2: 0 10px 30px rgba(0, 0, 0, 0.36), 0 2px 6px rgba(0, 0, 0, 0.22);
+
+  /* Layout primitives */
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-pill: 999px;
+
+  /* Motion */
+  --motion-fast: 120ms;
+  --motion-medium: 200ms;
+  --motion-slow: 360ms;
+  --motion-pulse: 1800ms;
+  --motion-curve: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+:root[data-theme="light"] {
+  --color-canvas: #f3f3f4;
+  --color-surface: #ffffff;
+  --color-surface-elevated: #ebebed;
+  --color-overlay: rgba(20, 22, 26, 0.62);
+  --color-scrim: rgba(20, 22, 26, 0.45);
+
+  --color-text: #18181b;
+  --color-text-strong: #18181b;
+  --color-text-muted: #55555e;
+  --color-text-disabled: #6b6b74;
+
+  --color-display-fg: #18181b;
+
+  --color-status-strip-bg: #ffffff;
+  --color-status-strip-fg: #18181b;
+  --color-status-strip-divider: #dadade;
+
+  --color-button-bg: #1f6feb;
+  --color-button-bg-hover: #1a5fd0;
+  --color-button-fg: #ffffff;
+  --color-danger-button-fg: #ffffff;
+  --color-danger-button-bg-hover: #9b1c22;
+  --color-button-border: #c9c9cf;
+
+  --color-border: #dadade;
+  --color-border-strong: #c9c9cf;
+  --color-focus-ring: #1f6feb;
+
+  --color-link: #1a5fd0;
+  --color-link-hover: #174fae;
+
+  --color-accent: #1a5fd0;
+  --color-success-soft: #e5f3ec;
+  --color-accent-soft: #e8f0fd;
+  --color-warning: #8a5000;
+  --color-warning-soft: #fbf3e3;
+  --color-danger-soft: #fbecec;
+  --color-info: #1a5fd0;
+  --color-info-soft: #e8f0fd;
+  --color-neutral-soft: #ececee;
+
+  --color-state-active: #157347;
+  --color-state-idle: #55555e;
+  --color-state-blocked: #c0262d;
+  --color-state-done: #4b5563;
+  --color-state-needs-input: #8a5000;
+  --color-state-remote: #6d28d9;
+  --color-state-success: #157347;
+  --color-role-pm: #1a5fd0;
+
+  --agent-claude: #92400e;
+  --agent-codex: #0b5a53;
+  --agent-hermes: #86198f;
+  --agent-opencode: #166534;
+  --agent-copilot: #1e3a8a;
+  --agent-custom: #4b5563;
+
+  /* Shadow */
+  --shadow-1: 0 1px 2px rgba(20, 26, 38, 0.05);
+  --shadow-2: 0 10px 30px rgba(20, 26, 38, 0.10), 0 2px 6px rgba(20, 26, 38, 0.06);
+
+  /* Layout primitives — match dark for parity */
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-pill: 999px;
+
+  /* Motion */
+  --motion-fast: 120ms;
+  --motion-medium: 200ms;
+  --motion-slow: 360ms;
+  --motion-pulse: 1800ms;
+  --motion-curve: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* prefers-reduced-motion: reduce — Living Telemetry / intro fall back to static */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-medium: 0ms;
+    --motion-slow: 0ms;
+    --motion-pulse: 0ms;
+  }
+}
+
+/* forced-colors — fall back to system colors so high-contrast environments still work */
+@media (forced-colors: active) {
+  :root[data-theme="dark"],
+  :root[data-theme="light"] {
+    --color-canvas: Canvas;
+    --color-surface: Canvas;
+    --color-surface-elevated: Canvas;
+    --color-overlay: Canvas;
+    --color-scrim: Canvas;
+
+    --color-text: CanvasText;
+    --color-text-strong: CanvasText;
+    --color-text-muted: GrayText;
+    --color-text-disabled: GrayText;
+    --color-display-fg: CanvasText;
+
+    --color-status-strip-bg: Canvas;
+    --color-status-strip-fg: CanvasText;
+    --color-status-strip-divider: GrayText;
+
+    --color-button-bg: ButtonFace;
+    --color-button-bg-hover: ButtonFace;
+    --color-button-fg: ButtonText;
+    --color-danger-button-fg: ButtonText;
+    --color-danger-button-bg-hover: ButtonFace;
+    --color-button-border: ButtonText;
+
+    --color-border: GrayText;
+    --color-border-strong: CanvasText;
+    --color-focus-ring: Highlight;
+    --color-link: LinkText;
+    --color-link-hover: LinkText;
+
+    --color-accent: Highlight;
+    --color-success-soft: Canvas;
+    --color-accent-soft: Canvas;
+    --color-warning: Highlight;
+    --color-warning-soft: Canvas;
+    --color-danger-soft: Canvas;
+    --color-info: LinkText;
+    --color-info-soft: Canvas;
+    --color-neutral-soft: Canvas;
+    --color-state-active: Highlight;
+    --color-state-idle: GrayText;
+    --color-state-blocked: Mark;
+    --color-state-done: GrayText;
+    --color-state-needs-input: Highlight;
+    --color-state-success: CanvasText;
+    --color-state-remote: LinkText;
+    --color-role-pm: Highlight;
+
+    --agent-claude: Highlight;
+    --agent-codex: Highlight;
+    --agent-hermes: Highlight;
+    --agent-opencode: Highlight;
+    --agent-copilot: Highlight;
+    --agent-custom: GrayText;
+
+    --shadow-1: none;
+    --shadow-2: none;
+  }
+}
+
+/* SPEC-2356 — prefers-contrast: more
+   bump border / muted text contrast in both themes for users who request
+   higher visual separation. Token-only adjustment so dark/light flagships
+   share the same approach. */
+@media (prefers-contrast: more) {
+  :root[data-theme="dark"] {
+    --color-border: rgba(232, 234, 237, 0.30);
+    --color-border-strong: rgba(232, 234, 237, 0.55);
+    --color-text-muted: #d4dce4;
+  }
+
+  :root[data-theme="light"] {
+    --color-border: rgba(26, 29, 36, 0.30);
+    --color-border-strong: rgba(26, 29, 36, 0.55);
+    --color-text-muted: #2a2f37;
+  }
+}
