@@ -42,7 +42,7 @@ function drawing(name) {
 /// What stands in the sign of a screen: a drawing, or three dots that move
 /// while gwt works or waits.
 function sign(mark) {
-  if (mark === "…") return ["•", "•", "•"].map(dot => element("i", {}, dot));
+  if (mark === "…") return [1, 2, 3].map(() => element("i"));
   return [DRAWINGS[mark] ? drawing(mark) : mark];
 }
 
@@ -338,7 +338,7 @@ async function resume(tries = RETRY_MS) {
     screen({
       tone: "run",
       mark: "…",
-      title: `Connecting to ${remembered?.title ?? "your computer"}`,
+      title: `Connecting to ${remembered?.hostName ?? "your computer"}`,
       text: "No code needed. This takes a few seconds.",
       checks: [
         [step === "finding" ? "now" : "done", "Your computer", step === "finding" ? "Waiting for it to answer" : "Answered"],
@@ -424,13 +424,14 @@ async function present(computer, connection) {
   connection.onEvent = event => {
     if (event.kind === "mobile_project") return project.receive(event);
     if (event.kind === "mobile_ask_result") return asks.receive(event);
+    if (event.kind === "computer") {
+      if (typeof event.name !== "string" || !event.name || event.name === computer.hostName) return;
+      computer.hostName = event.name.slice(0, 64);
+      return saveComputer(computer).catch(() => {});
+    }
     view.receive(event);
     const title = event.kind === "workspace_state" && event.workspace.tabs[0]?.title;
     if (title) project.title.textContent = title;
-    if (title && title !== computer.title) {
-      computer.title = title;
-      saveComputer(computer).catch(() => {});
-    }
   };
   connection.onEnd = () => {
     asks.end();
