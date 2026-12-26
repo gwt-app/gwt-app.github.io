@@ -13,6 +13,8 @@ let attempt = null;
 let session = null;
 // What the person typed and has not sent, for as long as the page is open.
 let kept = null;
+// The computer this page connected to, once it is known.
+let remembered = null;
 
 function element(name, properties = {}, ...children) {
   const node = Object.assign(document.createElement(name), properties);
@@ -77,6 +79,7 @@ function screen({ tone = "", mark, title, text = [], checks = [], tips = [], ste
     button.onclick = act;
     return button;
   });
+  settle();
   root.replaceChildren(
     element("header", { className: "brand" }, "gwt"),
     element("main", { className: "message" }, ...body),
@@ -84,6 +87,16 @@ function screen({ tone = "", mark, title, text = [], checks = [], tips = [], ste
   );
   root.querySelector("h1").focus({ preventScroll: true });
 }
+
+/// The keyboard goes away with the field it was open for. iOS otherwise leaves
+/// the page moved, and a press then lands beside the button that is seen.
+function settle() {
+  if (document.activeElement !== document.body) document.activeElement?.blur();
+  scrollTo(0, 0);
+}
+visualViewport?.addEventListener("resize", () => {
+  if (!document.activeElement?.matches("input, select, textarea")) scrollTo(0, 0);
+});
 
 function stop() {
   attempt?.abort();
@@ -270,6 +283,7 @@ async function comeBack(asked) {
 
 async function pairWith(text) {
   stop();
+  remembered = null;
   const control = (attempt = new AbortController());
   let computer;
   let asked = null;
@@ -314,22 +328,17 @@ async function pairWith(text) {
   }
 }
 
-/// Connect to the remembered computer.
+/// Connect to the remembered computer. A press on "Try again" shows at once
+/// that it was taken, and needs no word from the phone's storage: iOS can leave
+/// a page waiting for that after it changed networks.
 async function resume(tries = RETRY_MS) {
   stop();
   const control = (attempt = new AbortController());
-  const asked = await loadAsked().catch(() => null);
-  if (control.signal.aborted) return;
-  if (asked) return comeBack(asked);
-  const computer = await loadComputer().catch(() => null);
-  if (control.signal.aborted) return;
-  if (!computer) return isApple() && !isInstalled() ? askToInstall() : askToScan();
-  if (Date.now() >= computer.expiresAt * 1000) return explain(new LinkFailure("ended"));
   const progress = step =>
     screen({
       tone: "run",
       mark: "…",
-      title: `Connecting to ${computer.title ?? "your computer"}`,
+      title: `Connecting to ${remembered?.title ?? "your computer"}`,
       text: "No code needed. This takes a few seconds.",
       checks: [
         [step === "finding" ? "now" : "done", "Your computer", step === "finding" ? "Waiting for it to answer" : "Answered"],
@@ -337,7 +346,22 @@ async function resume(tries = RETRY_MS) {
       ],
       actions: [["Cancel", rest, true]],
     });
-  progress("finding");
+  if (remembered) progress("finding");
+  else {
+    let asked;
+    try {
+      asked = await loadAsked();
+      remembered = asked ? null : await loadComputer();
+    } catch {
+      return control.signal.aborted ? undefined : explain(new LinkFailure("page"));
+    }
+    if (control.signal.aborted) return;
+    if (asked) return comeBack(asked);
+    if (!remembered) return isApple() && !isInstalled() ? askToInstall() : askToScan();
+    progress("finding");
+  }
+  const computer = remembered;
+  if (Date.now() >= computer.expiresAt * 1000) return explain(new LinkFailure("ended"));
   let failure;
   for (const wait of tries) {
     try {
@@ -381,6 +405,7 @@ async function enter(computer, connection) {
 }
 
 async function present(computer, connection) {
+  remembered = computer;
   const [{ TerminalScreen }, { Asks, ProjectScreen, keptWords }] = await Promise.all([
     import("./terminal.js"),
     import("./project.js"),
@@ -487,7 +512,10 @@ function explain(error, pairing = false) {
   const known = FAILURES[error?.kind] ?? FAILURES.page;
   // GitHub refusing a code just read means that the code is no longer good.
   const failure = pairing && error?.kind === "ended" ? FAILURES.expired : known;
-  if (failure === FAILURES.ended) forgetComputer().catch(() => {});
+  if (failure === FAILURES.ended) {
+    remembered = null;
+    forgetComputer().catch(() => {});
+  }
   const { scan: rescan, ...shown } = failure;
   if (typeof shown.checks === "function") shown.checks = shown.checks(error.networks);
   screen({
