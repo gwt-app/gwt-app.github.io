@@ -20,14 +20,46 @@ function element(name, properties = {}, ...children) {
   return node;
 }
 
+// Drawn, because a phone's font has no sign that looks like these.
+const DRAWINGS = {
+  qr: "M3 3h8v8H3zm2 2v4h4V5zm1 1h2v2H6zM13 3h8v8h-8zm2 2v4h4V5zm1 1h2v2h-2zM3 13h8v8H3zm2 2v4h4v-4zm1 1h2v2H6zM13 13h2v2h-2zM17 13h4v2h-2v2h-2zM15 15h2v2h-2zM13 17h2v4h-2zM19 17h2v2h-2zM17 19h2v2h-2z",
+  paste: "M9 2h6v2h4v18H5V4h4zm2 2v2h2V4zM7 6v14h10V6h-2v2H9V6zM9 11h6v2H9zM9 15h4v2H9z",
+  phone: "M6 2h12v20H6zm2 2v14h8V4zM11 19h2v2h-2z",
+};
+
+function drawing(name) {
+  const [svg, path] = ["svg", "path"].map(part => document.createElementNS("http://www.w3.org/2000/svg", part));
+  svg.setAttribute("viewBox", "0 0 24 24");
+  path.setAttribute("fill", "currentColor");
+  path.setAttribute("fill-rule", "evenodd");
+  path.setAttribute("d", DRAWINGS[name]);
+  svg.append(path);
+  return svg;
+}
+
+/// What stands in the sign of a screen: a drawing, or three dots that move
+/// while gwt works or waits.
+function sign(mark) {
+  if (mark === "…") return ["•", "•", "•"].map(dot => element("i", {}, dot));
+  return [DRAWINGS[mark] ? drawing(mark) : mark];
+}
+
 /// One message with what to do about it. `actions` are [label, act, quiet].
 function screen({ tone = "", mark, title, text = [], checks = [], tips = [], steps = [], actions = [] }) {
   const lines = [].concat(text).map(line => element("p", {}, line));
   const body = [
-    element("span", { className: `mark ${tone}`, ariaHidden: "true" }, mark),
+    element("span", { className: `mark ${tone}`, ariaHidden: "true" }, ...sign(mark)),
     element("h1", { tabIndex: -1 }, title),
     ...lines,
   ];
+  if (steps.length) {
+    body.push(element("ol", { className: "steps" }, ...steps.map(step => element("li", {}, step))));
+  }
+  // What to do comes before the details, which may need a scroll.
+  if (tips.length) {
+    body.push(element("h2", {}, "What to try"));
+    body.push(element("ul", { className: "tips" }, ...tips.map(tip => element("li", {}, tip))));
+  }
   if (checks.length) {
     const rows = checks.map(([state, name, detail]) =>
       element(
@@ -39,13 +71,6 @@ function screen({ tone = "", mark, title, text = [], checks = [], tips = [], ste
       ),
     );
     body.push(element("ul", { className: "checks" }, ...rows));
-  }
-  if (steps.length) {
-    body.push(element("ol", { className: "steps" }, ...steps.map(step => element("li", {}, step))));
-  }
-  if (tips.length) {
-    body.push(element("h2", {}, "What to try"));
-    body.push(element("ul", { className: "tips" }, ...tips.map(tip => element("li", {}, tip))));
   }
   const buttons = actions.map(([label, act, quiet]) => {
     const button = element("button", { type: "button", className: quiet ? "quiet" : "primary" }, label);
@@ -99,7 +124,7 @@ function askToScan() {
   stop();
   forgetAsked().catch(() => {});
   screen({
-    mark: "▦",
+    mark: "qr",
     title: "Scan the code on your computer",
     text: "In gwt on your computer, open Settings, find Phone connection and choose Show QR code.",
     actions: [
@@ -151,7 +176,7 @@ function openPaste() {
     spellcheck: false,
   });
   screen({
-    mark: "▤",
+    mark: "paste",
     title: "Paste the code",
     text: "On your computer, choose Copy code under the QR code and send it to this phone. It works once, for a few minutes, so do not share it with anyone.",
     actions: [
@@ -333,7 +358,7 @@ async function resume(tries = RETRY_MS) {
 function rest() {
   stop();
   screen({
-    mark: "▯",
+    mark: "phone",
     title: "Not connected",
     text: "Connect again whenever you like. No code is needed.",
     actions: [
@@ -343,7 +368,19 @@ function rest() {
   });
 }
 
+/// Show the project of an open connection. What fails here is this page's own
+/// fault: connecting again would not help, and nothing is wrong with the pairing.
 async function enter(computer, connection) {
+  try {
+    await present(computer, connection);
+  } catch {
+    connection.onEnd = () => {};
+    connection.close();
+    explain(new LinkFailure("page"));
+  }
+}
+
+async function present(computer, connection) {
   const [{ TerminalScreen }, { Asks, ProjectScreen, keptWords }] = await Promise.all([
     import("./terminal.js"),
     import("./project.js"),
@@ -407,12 +444,14 @@ const FAILURES = {
   },
   direct: {
     title: "These networks do not allow a direct connection",
-    text: "Your computer answered, but the two could not reach each other. gwt never sends your screen through another place, so it cannot connect on these networks.",
-    checks: [
-      ["done", "Your computer", "Answered"],
+    text: "Your computer answered, but this phone could not reach it. gwt never sends your screen through another place.",
+    tips: ["Use the same Wi-Fi as your computer", "Or switch between Wi-Fi and mobile data"],
+    // Each side's kinds of address, which tell why; never an address itself.
+    checks: ({ phone, computer } = {}) => [
+      ["done", "This phone", phone || "Online"],
+      ["done", "Your computer", computer ? `Answered, ${computer}` : "Answered"],
       ["failed", "Direct connection", "Blocked"],
     ],
-    tips: ["Switch between Wi-Fi and mobile data", "Use the same Wi-Fi as your computer"],
   },
   expired: {
     title: "This code has expired",
@@ -430,6 +469,11 @@ const FAILURES = {
     tips: ["Show a new code on your computer and scan it", "Update gwt on your computer"],
     scan: true,
   },
+  page: {
+    title: "gwt could not open on this phone",
+    text: "This is a problem with this page, not with your computer.",
+    tips: ["Open gwt again in a few minutes"],
+  },
   ended: {
     title: "This phone’s access has ended",
     text: "It was turned off on your computer, or 90 days have passed. To use it again, scan a new code.",
@@ -439,17 +483,20 @@ const FAILURES = {
 
 function explain(error, pairing = false) {
   stop();
-  const known = FAILURES[error?.kind] ?? FAILURES.invalid;
+  // Only a check that failed may say that the computer cannot be trusted.
+  const known = FAILURES[error?.kind] ?? FAILURES.page;
   // GitHub refusing a code just read means that the code is no longer good.
   const failure = pairing && error?.kind === "ended" ? FAILURES.expired : known;
   if (failure === FAILURES.ended) forgetComputer().catch(() => {});
   const { scan: rescan, ...shown } = failure;
+  if (typeof shown.checks === "function") shown.checks = shown.checks(error.networks);
   screen({
     tone: "warn",
     mark: "!",
     ...shown,
-    actions:
-      rescan || pairing
+    actions: failure === FAILURES.page
+      ? [["Open again", () => location.reload()]]
+      : rescan || pairing
         ? [["Scan a code", askToScan]]
         : [
             ["Try again", () => resume()],
