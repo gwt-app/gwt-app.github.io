@@ -1,0 +1,338 @@
+// The connected screen: the project's terminals and a line to type into them.
+// The terminal in use here gets this screen's columns and rows. One that is
+// used on the PC, or that a PC cannot size, is drawn at its own size and scrolls.
+
+import { Terminal } from "./vendor/xterm.mjs";
+import { fromBase64 } from "./link.js";
+
+/// The size a new terminal has until the PC's screen shows it. A smaller one
+/// here would push the first lines out of view.
+const DEFAULT_GRID = { cols: 120, rows: 32 };
+const KEPT_BYTES = 512 * 1024;
+/// The letters of a terminal that fits this screen, and the smallest one.
+const FITTED_FONT = 11;
+const SMALLEST_GRID = { cols: 20, rows: 6 };
+/// A turn of the phone or a keyboard on its way changes the page many times.
+const SETTLE_MS = 200;
+/// The windows of a project that are terminals. The others hold gwt's own
+/// screens, of which a phone gets nothing but the name.
+const TERMINALS = ["shell", "claude", "codex", "agent"];
+const KEYS = [
+  ["Esc", "\x1b"],
+  ["Tab", "\t"],
+  ["↑", "\x1b[A"],
+  ["↓", "\x1b[B"],
+  ["Enter", "\r"],
+  ["Ctrl C", "\x03"],
+];
+
+const same = (a, b) => Boolean(a && b) && a.cols === b.cols && a.rows === b.rows;
+const titleOf = pane => pane.purpose_title || pane.dynamic_title || pane.agent_name || pane.title;
+
+export class TerminalScreen {
+  /// `kept` holds what is typed and not yet sent, see `keptWords`.
+  constructor(root, connection, element, kept) {
+    this.connection = connection;
+    this.element = element;
+    this.kept = kept;
+    this.panes = [];
+    this.shown = null;
+    // What each pane shows: its last snapshot, and the output and the sizes
+    // after it. `size` counts that output alone, as a new snapshot can be as
+    // long as the last.
+    this.content = new Map();
+    // `kept.size` is the size this phone asked for and the terminal it was
+    // for. Whether the PC gave it:
+    this.fitted = Boolean(kept.size);
+    // The keyboard takes lines away while it is open. The terminal keeps the
+    // size it has without, by the width of the screen, so that a program is
+    // not drawn anew each time. `uncovered` looks at the screen without it.
+    this.uncovered = null;
+    this.sizes = new Map();
+    // The computer is away: what is pressed waits for it.
+    this.away = false;
+    this.title = element("h1", { className: "session-title" }, "gwt");
+    this.choose = element("select", { ariaLabel: "Terminal" });
+    this.choose.onchange = () => {
+      this.show(this.choose.value);
+      this.use();
+    };
+    this.view = element("div", { className: "terminal-view" });
+    this.view.onclick = () => this.use();
+    this.line = element("textarea", {
+      rows: 1,
+      placeholder: "Type here",
+      ariaLabel: "Text to send",
+      autocapitalize: "off",
+      autocomplete: "off",
+      spellcheck: false,
+      // Words belong to one terminal, so there are none before it is there.
+      readOnly: true,
+    });
+    this.line.oninput = () => this.kept.lines.set(this.shown, this.line.value);
+    const send = element("button", { className: "primary", type: "submit" }, "Send");
+    const form = element("form", { className: "typing" }, this.line, send);
+    form.onsubmit = event => {
+      event.preventDefault();
+      this.type(`${this.line.value.replaceAll("\n", "\r")}\r`);
+      this.line.value = "";
+      this.kept.lines.delete(this.shown);
+    };
+    const keys = KEYS.map(([label, data]) => {
+      const key = element("button", { type: "button" }, label);
+      key.onclick = () => this.type(data);
+      return key;
+    });
+    root.replaceChildren(
+      element("header", { className: "session-head" }, this.title, this.choose),
+      this.view,
+      element("footer", { className: "session-foot" }, element("div", { className: "keys" }, ...keys), form),
+    );
+    this.fit = () => this.resize();
+    globalThis.addEventListener("resize", this.fit);
+  }
+
+  /// The same terminals over a new connection, which sends their screens again.
+  follows(connection) {
+    this.connection = connection;
+    // The computer may have taken a terminal back meanwhile. Its sizes tell.
+    for (const pane of this.content.values()) pane.sized = false;
+  }
+
+  /// Drop the output of every terminal that the computer did not send again.
+  forget(came) {
+    for (const [id, pane] of this.content) {
+      if (came.has(id)) continue;
+      pane.parts = [pane.grid];
+      pane.size = 0;
+      if (id === this.shown) this.draw();
+    }
+  }
+
+  type(data) {
+    if (!this.shown) return;
+    this.use();
+    this.connection.input(this.shown, data);
+  }
+
+  /// A person uses the shown terminal on this phone: from now on it has this
+  /// screen's size, until it is used on the computer.
+  use() {
+    if (this.away) return;
+    this.kept.fits = true;
+    clearTimeout(this.settling);
+    this.askToFit();
+  }
+
+  fitSoon() {
+    clearTimeout(this.settling);
+    this.settling = setTimeout(() => {
+      // Not before this connection told the size the terminal has now.
+      if (this.shown && this.paneOf(this.shown).sized) this.askToFit();
+    }, SETTLE_MS);
+  }
+
+  askToFit() {
+    const width = this.view.offsetWidth;
+    // The keyboard only covers the screen: the size is the one without it.
+    const wanted = this.uncovered ? this.sizes.get(width) ?? this.uncovered(() => this.measure()) : this.measure();
+    if (!wanted) return;
+    this.sizes.set(width, wanted);
+    if (!this.kept.fits || !this.shown || this.away) return;
+    const id = this.shown;
+    if (this.isOurs(id, wanted)) return;
+    this.kept.size = { id, ...wanted };
+    this.fitted = same(this.paneOf(id).grid, wanted);
+    this.connection.size(id, wanted);
+    if (this.fitted) this.letters(wanted);
+  }
+
+  /// Whether this is the size this phone asked for that terminal.
+  isOurs(id, grid) {
+    return this.kept.size?.id === id && same(this.kept.size, grid);
+  }
+
+  /// The columns and rows this screen has room for, or nothing while it is
+  /// not shown.
+  measure() {
+    // With the room of scroll bars, which a terminal that fits does not have.
+    const { offsetWidth, offsetHeight } = this.view;
+    if (!offsetWidth || !offsetHeight) return null;
+    const probe = this.element("span", { className: "terminal-probe", ariaHidden: "true" }, "W".repeat(50));
+    probe.style.fontSize = `${FITTED_FONT}px`;
+    this.view.append(probe);
+    const { width, height } = probe.getBoundingClientRect();
+    probe.remove();
+    const { paddingLeft, paddingRight, paddingTop, paddingBottom } = getComputedStyle(this.view);
+    const cols = Math.floor((offsetWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)) / (width / 50));
+    const rows = Math.floor((offsetHeight - parseFloat(paddingTop) - parseFloat(paddingBottom)) / Math.ceil(height));
+    if (!Number.isFinite(cols) || !Number.isFinite(rows)) return null;
+    return { cols: Math.max(cols, SMALLEST_GRID.cols), rows: Math.max(rows, SMALLEST_GRID.rows) };
+  }
+
+  receive(event) {
+    if (event.kind === "workspace_state") return this.project(event.workspace.tabs[0]);
+    const pane = this.paneOf(event.id);
+    if (event.type === "pane_grid") {
+      this.sized(event.id, pane, { cols: event.cols, rows: event.rows });
+    } else if (event.kind === "terminal_snapshot") {
+      pane.parts = [pane.grid, fromBase64(event.data_base64)];
+      pane.size = 0;
+      if (event.id === this.shown) this.draw();
+    } else if (event.kind === "terminal_output") {
+      const bytes = fromBase64(event.data_base64);
+      pane.parts.push(bytes);
+      pane.size += bytes.length;
+      if (event.id === this.shown) this.terminal?.write(bytes, () => this.follow());
+      // Rather ask for a new snapshot than keep output without end.
+      if (pane.size > KEPT_BYTES) {
+        pane.parts = [pane.grid];
+        pane.size = 0;
+        this.connection.resync();
+      }
+    }
+  }
+
+  /// A pane has a new size. The output so far was made for the one before.
+  sized(id, pane, grid) {
+    const first = !pane.sized;
+    pane.sized = true;
+    if (same(pane.grid, grid) && !first) return;
+    pane.grid = grid;
+    if (pane.parts.length === 1) pane.parts = [grid];
+    else pane.parts.push(grid);
+    if (id !== this.shown) return;
+    const ours = this.isOurs(id, grid);
+    // The size was this phone's until the computer took the terminal back.
+    if (!ours && this.fitted) this.leave();
+    this.fitted = ours;
+    this.apply(grid);
+    if (first) this.fitSoon();
+  }
+
+  /// The terminal has another size than this phone's, until it is used here.
+  leave() {
+    this.kept.size = null;
+    this.kept.fits = false;
+    this.fitted = false;
+  }
+
+  paneOf(id) {
+    let pane = this.content.get(id);
+    if (!pane) this.content.set(id, (pane = { grid: DEFAULT_GRID, sized: false, parts: [DEFAULT_GRID], size: 0 }));
+    return pane;
+  }
+
+  project(tab) {
+    if (!tab) return;
+    this.title.textContent = tab.title;
+    this.panes = tab.workspace.windows.filter(pane => TERMINALS.includes(pane.preset));
+    const known = new Set(this.panes.map(pane => pane.id));
+    for (const id of this.content.keys()) {
+      if (known.has(id)) continue;
+      this.content.delete(id);
+      this.kept.lines.delete(id);
+    }
+    this.choose.replaceChildren(
+      ...this.panes.map(pane => new Option(titleOf(pane), pane.id, false, pane.id === this.shown)),
+    );
+    this.choose.hidden = this.panes.length < 2;
+    if (known.has(this.shown)) return;
+    // Nobody chose the one that takes the place of a closed one.
+    if (this.shown || !known.has(this.kept.terminal)) this.leave();
+    const latest = [...this.panes].sort((a, b) => b.z_index - a.z_index)[0];
+    this.show(known.has(this.kept.terminal) ? this.kept.terminal : (latest?.id ?? null));
+    if (!latest) this.view.textContent = "No terminal is open in this project.";
+  }
+
+  show(id) {
+    if (id !== this.kept.size?.id) {
+      this.kept.size = null;
+      this.fitted = false;
+    }
+    this.shown = id;
+    if (id) this.kept.terminal = id;
+    this.choose.value = id ?? "";
+    this.line.value = this.kept.lines.get(id) ?? "";
+    this.line.readOnly = !id;
+    this.draw();
+  }
+
+  draw() {
+    this.terminal?.dispose();
+    this.terminal = null;
+    this.view.replaceChildren();
+    this.followed = 0;
+    if (!this.shown) return;
+    const [grid, ...parts] = this.paneOf(this.shown).parts;
+    const style = getComputedStyle(document.documentElement);
+    this.terminal = new Terminal({
+      ...grid,
+      disableStdin: true,
+      scrollback: 1000,
+      fontSize: this.fontSize(grid),
+      fontFamily: style.getPropertyValue("--font-mono").trim() || "monospace",
+      theme: {
+        background: style.getPropertyValue("--color-canvas-dark").trim(),
+        foreground: style.getPropertyValue("--color-terminal-text").trim(),
+      },
+    });
+    this.terminal.open(this.view);
+    for (const part of parts) this.apply(part);
+    this.fitSoon();
+  }
+
+  /// Write output, or change the size once all output before it is drawn.
+  apply(part) {
+    const terminal = this.terminal;
+    if (!terminal) return;
+    if (part instanceof Uint8Array) return terminal.write(part);
+    terminal.write("", () => {
+      if (terminal !== this.terminal) return;
+      terminal.resize(part.cols, part.rows);
+      this.letters(part);
+    });
+  }
+
+  letters(grid) {
+    if (!this.terminal) return;
+    this.terminal.options.fontSize = this.fontSize(grid);
+    this.follow();
+  }
+
+  /// Keep the line with the cursor in view where the screen is lower than the
+  /// terminal, as it is above a keyboard, unless the person reads elsewhere.
+  follow() {
+    const { scrollTop, scrollHeight, clientHeight } = this.view;
+    if (!this.terminal || (Math.abs(scrollTop - this.followed) > 24 && scrollTop + clientHeight < scrollHeight - 24)) return;
+    const { rows, buffer } = this.terminal;
+    const height = this.view.querySelector(".xterm-screen")?.clientHeight;
+    if (!height) return;
+    const line = ((buffer.active.cursorY + 1) * height) / rows;
+    this.view.scrollTop = Math.max(0, line + 16 - this.view.clientHeight);
+    this.followed = this.view.scrollTop;
+  }
+
+  /// The whole width, where letters stay readable that way. A wider terminal
+  /// has to scroll in any case, so its letters keep a comfortable size.
+  fontSize({ cols, rows }) {
+    if (this.fitted && same(this.kept.size, { cols, rows })) return FITTED_FONT;
+    const { paddingLeft, paddingRight } = getComputedStyle(this.view);
+    const width = this.view.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+    const whole = Math.floor((width / cols / 0.61) * 2) / 2;
+    return whole < 7 ? 11 : Math.min(14, whole);
+  }
+
+  resize() {
+    if (!this.terminal) return;
+    this.letters(this.terminal);
+    this.fitSoon();
+  }
+
+  dispose() {
+    clearTimeout(this.settling);
+    globalThis.removeEventListener("resize", this.fit);
+    this.terminal?.dispose();
+    this.terminal = null;
+  }
+}
